@@ -45,4 +45,4 @@ Every experiment belongs to a *study* with a question, a hypothesis and a succes
 ## Team
 
 **Students:** D.M.N.S. Gunarathna · W.B.S.S. Harinakshi · K.W.M.R.S.B. Wanigasooriya · S.W.G.M.Y.G.D.M. Wijekoon
-**Supervisor:** Dr. Charith Chitraranjan
+**Supervisors:** Dr. Charith Chitraranjan (internal) · Prof. Varuna de Silva (external, Aston University)
