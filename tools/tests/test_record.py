@@ -1,5 +1,6 @@
 """Tests for tools/record.py. Run: uv run --with pytest --with pyyaml pytest tools/tests -q"""
 import datetime as dt
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -56,7 +57,12 @@ def close_study(root, study):
 
 def test_templates_and_standards_parse():
     ws = yaml.safe_load((REPO / "standards" / "workstreams.yaml").read_text())
-    assert [w["id"] for w in ws] == ["W0", "W1", "W2", "W3", "W4", "W5"]
+    ids = [w["id"] for w in ws]
+    # Workstreams may be added but never renumbered or removed (workstreams.yaml header).
+    assert len(ids) == len(set(ids))
+    assert all(re.fullmatch(r"W\d+", i) for i in ids)
+    assert {"W0", "W1", "W2", "W3", "W4", "W5"} <= set(ids)
+    assert all(w.get("title") and w.get("question") for w in ws)
     pp = yaml.safe_load((REPO / "standards" / "people.yaml").read_text())
     assert all("name" in p and "role" in p for p in pp)
     s = yaml.safe_load((REPO / "templates" / "study.yaml").read_text())
