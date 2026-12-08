@@ -38,3 +38,9 @@
   question: How does our framework compare with established continual learning methods, and what is the final story we report?
   repos: []
   owner: TBD
+
+- id: W6
+  title: Effective AFC
+  question: Can a validated measure of functional connectivity inside a network (effective AFC) guide which units to keep, share and freeze across tasks?
+  repos: [eAFC]
+  owner: TBD

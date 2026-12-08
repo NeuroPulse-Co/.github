@@ -190,6 +190,145 @@ AFC-centred directions that do not depend on PGI:
   - *Honest odds.* It is likely to beat PGI. Matching Taylor in single-task pruning is uncertain, and after full fine-tuning any gain is at most about 1–2 points (S1). The value, if any, is in continual learning: modules and hubs per task decide which units are shared and which are task-specific, and the number of modules can set the per-task capacity (C2).
   - *Stage 1 (about 3–4 days, AFC-Prune).* Add the `fc_hub` score to the scorer registry and run it in S1's harness on the three clean networks. Run the closed-form tiers at every budget, plus T4 at 75.8%. Pre-register the criterion before running. Proposed: mean d against the best simple score ≥ −1.0 and every d ≥ −2.0 at T1r, 75.8%; and intra-layer module structure preserved better than Taylor (adjusted Rand index of modules before and after pruning, +0.05 on every network).
   - *Stage 2 (only if Stage 1 passes).* Use it as the scorer and allocator inside the continual learning harness (W3), against PackNet with magnitude and Taylor scores.
+- **Proposal review against the results (2026-12-08)** (`Proposal/NeuroPulse_FYP_Proposal/main.tex`)
+  - **Two different "PGI"s.** The proposal's PGI (§3.2) is a per-weight score from the singular value decomposition of per-sample loss gradients: P_i = Σ_j σ_j·|V_ij| over the top k components. That is a loss-sensitivity score (Fisher- or GPM-like) and contains no functional connectivity. R0 and S2 tested the *paper's* PGI (output-layer AFC → PG1 → Eq. 12). **The proposal's PGI has never been implemented.** The `gradsvd` slot in `afcprune/scores/__init__.py` is empty. Because it is gradient-based, it is closer to Taylor importance, which won S1, so it may do well; but it is not "structure-function aware".
+  - **Gaps in the proposal's own method.**
+    - Eq. dynamic-τ picks a rank k_l, but the proposal never says how k_l becomes a parameter budget or mask.
+    - The τ-based capacity rule (C2) is defined on the gradient spectrum and does not depend on AFC, so it survives.
+  - **Claims our evidence contradicts.**
+    - Replay-free is fine, but "zero retraining" and "fine-tuning-free" are not supported: at 75.8%, retraining only the output layer costs 8–11 points.
+    - "Magnitude severs functional pathways; AFC does better": simple scores beat the paper's PGI, and PGI keeps AFC no better than random.
+    - §2.3.3 repeats the paper's head-only recovery claim, which we could not reproduce.
+    - The BWT ≈ 0 goal for Approach 1 holds by construction, so it is not evidence.
+    - The FWT hypothesis ("AFS preserves features better") is untested.
+  - **Errata.**
+    - "AFS" typo, and "(under review)" when the paper is now on arXiv (2609.24401).
+    - The comparison table says hard freezing *inhibits forward transfer*. It inhibits *backward* transfer; frozen weights still help forward.
+    - Phase 3 says "same 1-task sequence", which should be 10-task.
+    - The baselines are inconsistent: WSN and Ada-QPackNet appear in the objectives, while §3.6 lists PackNet, Piggyback and EWC.
+    - The timeline mentions "ConvResNet-18".
+    - The keywords are still a placeholder.
+  - **What survives:**
+    - TIL parameter isolation (Approach 1 with a pluggable score)
+    - adaptive capacity τ (C2)
+    - metaplastic soft consolidation (Approach 2, works with any importance score)
+    - the evaluation design and most ablations; the "effect of post-pruning retraining" ablation is already answered by S1
+  - **What is new and not in the proposal:** the reproduction study (C3).
+  - **Proposed actions (awaiting approval):**
+    1. Implement and test the proposal's PGI as the `gradsvd` scorer in the S1 harness, as a pre-registered study ("gradient-subspace importance"): it is what the proposal promised and it was never tested.
+    2. Write a proposal amendment / direction memo for both supervisors: the reframed contributions, renamed scores (gradient-subspace importance vs AFC-PGI), measured retraining instead of zero retraining, and the errata.
+    3. Define the τ → mask rule before building the CL harness.
+- **Building better PGI-like (functional) importance, and how to check it (2026-12-08, from the literature)**
+  - *How neuroscience validates "importance":* with lesions. A network measure is trusted only if damage to high-scoring nodes causes larger deficits. Warren 2014 (PNAS) did this for connector hubs. A 2021 PNAS lesion study found that **structural** hubs predicted cognitive deficits better than FC hubs defined by participation coefficient, so FC-based importance is not automatically the right measure, even in the brain. In ANNs, Morcos 2018 found class selectivity largely uncorrelated with ablation importance, the same "descriptive ≠ important" trap PGI fell into.
+  - *Candidate brain-derived measures,* each computed per filter, within a layer, so that structure and function share nodes:
+    1. participation coefficient and within-module degree (Guimerà–Amaral; Power 2013)
+    2. structural hub strength on the weight graph, in and out
+    3. average controllability (Gu 2015) on the layer-to-layer weight graph
+    4. virtual-lesion efficiency drop on the FC graph
+    5. uniqueness: 1 − R² of a filter's activation predicted from the other filters, i.e. redundancy
+    6. the proposal's gradient-SVD PGI ("gradient-subspace importance", never implemented)
+  - *Where FC could genuinely add information:* Taylor and single-unit scores are additive, so they cannot see **redundancy**. Two correlated filters can each look important, while removing both hurts far more than removing one. FC captures exactly this. So FC's real test is *set-level* (removing many units at once), not single-unit ranking.
+  - **Proposed study S3, "Lesion benchmark" (pre-registered, cheap: forward passes only, no training):**
+    - *Ground truth.* On the 3 clean Conv2Net networks, using validation data:
+      - (a) single-filter knockouts: ablate each of the 128 filters and record Δloss and Δaccuracy, with the head unchanged and with T1r;
+      - (b) cumulative and set ablations: remove 50–90% of filters by each score's ranking, which is S1's T0/T1r rows, already available for existing scores;
+      - (c) pair knockouts within and across FC modules, to measure redundancy and synergy directly.
+    - *Scores compared:* candidates 1–6, the paper's PGI, Taylor, L1, BN scale and random.
+    - *Pre-registered criteria (draft):*
+      - a candidate passes stage A if its Spearman correlation with single-knockout Δloss is within 0.05 of Taylor's on every network, **or** it adds ≥ 0.05 held-out R² over Taylor in predicting knockout Δloss (S2-style leave-one-network-out);
+      - FC earns a set-level role if, at matched budgets, FC-aware selection beats Taylor's T1r accuracy by ≥ 1 point on average and on every network.
+    - *Reuse:* the empty `knockout`, `sfc` and `gradsvd` scorer slots in `afcprune/scores/__init__.py`, the S1 harness and `fidelity.py`.
+    - *Only measures that pass go into the S1 pruning tiers, and then into the TIL harness.*
+- **Our own artificial functional connectivity: "effective AFC" (eAFC) (2026-12-08, draft, awaiting user approval)**
+  - *Why the paper's AFC can't be rescued by tuning it.* It is undirected Pearson/cosine correlation between the 10 output units, pooled over one image per class. It has no direction and no causal content. It doesn't share nodes with the weights we prune, and it is not tied to any task.
+  - *What the field already has (each piece exists separately):*
+    - functional vs effective connectivity (Friston); activity-flow mapping, where connectivity × activity predicts held-out activity, used as the validation of FC (Cole 2016)
+    - cross-layer attribution edges in CNNs (Automatic Discovery of Visual Circuits, arXiv 2404.14349); Jacobian attribution graphs in LLMs (Ameisen 2025)
+    - O-information redundancy/synergy over ANN neurons, with a pruning hint (Clauw 2022, arXiv 2211.00416); PID synergy grows with multi-task learning (Proca 2024, PLOS CB)
+    - functional networks plus key-neuron masking in LLMs (Liu, ICML 2025, arXiv 2502.20408)
+  - *Our definition.* A graph over all hidden filters, with three edge types and one condition:
+    1. **Effective edges between layers, computed exactly rather than approximated.** A conv pre-activation is a sum of per-input-channel terms: z_j = Σ_i (W_ji ⋆ a_i) + b_j. So C_ij(x) = Σ_positions BN_j-scale · (W_ji ⋆ a_i)(x), gated by where j is active (ReLU), is the exact contribution of filter i to filter j. For conv2 → logits it is the same with the fc weights. Average over inputs gives EC_ij, which is signed and directed.
+    2. **Functional edges within a layer:** partial correlation of pooled filter activations, using a Ledoit-Wolf precision matrix. It removes common drive, as in fMRI partial-correlation FC.
+    3. **Redundancy:** Gaussian O-information over modules found by community detection on (2). Redundant groups are the ones you can thin; synergistic groups must be kept or dropped together.
+    4. **Task-conditioned:** compute each edge type per class or per task, minus a mixed-input baseline. This mirrors task-evoked FC versus rest in fMRI, and it is what continual learning needs.
+  - *Honest note.* At node level, the flow from a filter to the loss is a gradient × activation, i.e. Taylor importance. So eAFC reproduces the S1 winner as its node term by construction. What it *adds* is between-node structure (redundancy, modules, task overlap), which single-unit scores cannot see.
+  - *Uses:*
+    - **set selection:** keep the highest-flow filters, penalised by redundancy with filters already kept (greedy), with a quota per module
+    - **in TIL:** task-conditioned overlap of eAFC decides which frozen units a new task may reuse, and predicts interference
+  - **How we check it is real.** Proposed study S3, "eAFC validation", pre-registered. It uses only forward passes on the three clean Conv2Net networks (32 + 64 filters) and validation data.
+    - **A. Activity flow (neuroscience's own check of FC).** Predict each held-out conv2 filter's activation from conv1 activations through each connectivity, then score the correlation with the true activation. Compare eAFC-EC, Pearson FC, partial-correlation FC and raw weights.
+    - **B. Pair lesions (the FC-specific claim).** For filter pairs within and across modules, the interaction is I_ij = Δ(i,j) − Δi − Δj, where Δ is the validation-loss increase. Does the redundancy edge predict I_ij better than Pearson correlation and the cosine similarity of the weights?
+    - **C. Set selection.** Run redundancy-aware eAFC selection at T1r, 75.8% removed, compared with Taylor.
+    - **D (later, W3).** In Split-CIFAR-10, does task eAFC overlap predict interference better than CKA or activation overlap?
+    - *Draft criteria:*
+      - A: eAFC-EC beats Pearson FC on mean held-out r on every network.
+      - B: Spearman(redundancy, −I_ij) ≥ 0.3 on every network and higher than both baselines.
+      - C: ≥ +1.0 point over Taylor on average and > 0 on every network.
+      - A and B establish eAFC as a valid *description*. Only C or D earns it a role in the *method*; otherwise it stays the analysis lens (consistent with the R0/S2 consequence).
+    - *Build:*
+      - `afcprune/eafc.py` (contribution edges, partial correlation, O-information, task conditioning)
+      - the `sfc` and `knockout` scorer slots
+      - `fidelity.collect(layers=...)` for activations
+      - the S1 harness for C
+      - Excalidraw diagram and connectome figures for the study page
+      - unit tests: the contribution edges must sum exactly to the pre-activation; partial correlation is checked on a synthetic chain
+    - *Cost:* about 4–5 days of code. GPU minutes for A and B (pair lesions: about 2k pairs × forward passes); hours for C.
+  - *Self-review (2026-12-08) and the revisions it leads to:*
+    - **Check A as drafted is circular.** Exact contribution edges rebuild conv2's input by construction, so predicting conv2 from conv1 through them always wins. *Revision:* run A on the **within-layer** functional edges instead, as Cole does: predict each held-out filter from the other filters in the same layer, on held-out images, and compare partial correlation with Pearson correlation. The between-layer edges get only an exactness unit test.
+    - **Gaussian O-information** on ReLU activations depends only on the covariance, so it may add nothing beyond partial correlation. *Revision:* leave it out of v1 and add it only if B shows that pairwise redundancy is not enough.
+    - **Too small to generalise.** Conv2Net has 96 filters and 3 networks. *Revision:* also run A and B on Conv6Net (3 seeds), which needs training first. Until then, report Conv2Net results as preliminary.
+    - **The node term is Taylor.** A pass on C could be read as "Taylor plus a redundancy penalty", which is close to existing similarity-based pruning (CHIP, arXiv 1908.02620). The novelty claim therefore rests on the neuroscience-grade validation (A and B), the task conditioning, and D, not on C.
+    - **Even a pass on C is worth little on a single task.** S1 showed that full fine-tuning squeezes differences between methods to about 1–2 points. The real payoff is D, in continual learning.
+    - **Schedule.** Dec 7–27 is reserved for the continual-learning harness. *Revision:* run A and B first as a 2–3 day gate. Move C into the S1 harness only if A and B pass, and fold D into W3, so the harness is not delayed.
+  - *Generalising to transformers and LLMs, for both pruning and TIL (discussed 2026-12-08):*
+    - **What carries over.** eAFC needs only a model whose parts write *additively* into a shared state. Transformers do exactly that: every attention head and MLP writes into the residual stream. So exact contribution edges exist there too (direct logit attribution, path patching), with attention patterns held fixed, as in attribution graphs.
+    - **Nodes.** Use attention heads (e.g. 12×12 = 144 in BERT-base, about 1k in a 7B model), which is tractable. Single neurons are polysemantic, so use sparse-autoencoder or transcoder features instead.
+    - **Within-layer edges** at this size need graphical lasso or shrinkage partial correlation.
+    - **Pruning.** It would have to beat head pruning (Michel 2019) and Wanda/SparseGPT.
+    - **TIL.** Measure per-task eAFC over heads and features. Its overlap between tasks predicts interference, and decides which heads to freeze or share, or where to place per-task adapters (compare: O-LoRA, InfLoRA, and LLM work on task-specific neurons).
+    - **Order.** Validate on CNNs first (checks A and B). Then run one BERT demo using the existing `bert-pg-transfer` study (head-level eAFC on a short sequence of GLUE tasks). Larger LLMs are future work, outside the FYP timeline.
+  - *Novelty (from a short search, to re-check before writing it up):* we found no prior work that combines exact cross-layer contribution edges, within-layer partial-correlation and O-information redundancy, task conditioning, and validation by activity flow plus pair lesions in CNN pruning or continual learning.
+- **DECISION (user, 2026-12-08): we bet on eAFC, in a new repo.**
+  - **Repo `NeuroPulse-Co/eAFC`.**
+    - Created locally as a sibling folder (`NeuroPulse-Co/eAFC`), copied from `research-template` and then `git init`; I make no commits.
+    - The user runs: `gh repo create NeuroPulse-Co/eAFC --public --source eAFC --push`.
+    - Setup steps from TEMPLATE_SETUP.md: fill in the README, set `repo:` in the manifest, delete TEMPLATE_SETUP.md.
+  - **New workstream W6 "Effective AFC".** Question: "Can a brain-grade, validated measure of functional connectivity inside a network guide what to keep, share and freeze across tasks?"
+    - Added to `.github/standards/workstreams.yaml`; the vendored copies in every repo are refreshed.
+    - `eAFC` is added to the site's `registry.yaml` (content-only change).
+    - W2 is left untouched: it is closed history.
+  - **Package `eafc`.**
+    - `pyproject.toml` depends on `afcprune` pinned to a git commit; for local development use `pip install -e ../AFC-Prune`.
+    - Reused from afcprune: `models`, `data`, `protocol` (the test-access guard), `train`, `surgery.prune`, `recovery`, and `fidelity.collect`.
+    - Modules:
+      - `edges.py`: exact contribution edges and Ledoit-Wolf partial correlation (scikit-learn)
+      - `modules.py`: community detection (networkx Louvain)
+      - `lesion.py`: single and pair knockouts using channel-mask hooks
+      - `nulls.py`: an untrained network and a shuffled-label network
+      - `select.py`: greedy flow-minus-redundancy selection with a per-module quota
+      - `task.py`: per-class and per-task conditioning
+    - Tests:
+      - contribution edges plus bias equal the pre-activation exactly
+      - partial correlation recovers a synthetic chain
+      - lesion masks zero exactly the chosen channels
+      - the selector respects the budget and the quotas
+  - **Study `e1-validation`** (pre-registered; the user approves the criteria before anything runs). Networks: the 3 clean Conv2Net checkpoints from S1 (`--dense`, as in `s1_baselines.py`) plus null networks.
+    - **Primary criteria, all on every network:**
+      - (A) For within-layer activity flow on held-out images, partial correlation beats Pearson on mean r, and the trained network beats the untrained one by ≥ 0.1.
+      - (B) Spearman(redundancy, −I_ij) ≥ 0.3, and higher than both Pearson |r| and weight cosine, and higher than the shuffled-label null.
+      - Reliability: split-half correlation of the edges ≥ 0.8.
+    - **Secondary criterion (C):** at T1r with 75.8% removed, beat Taylor by ≥ +1.0 on average and by > 0 on every network.
+    - **Go/no-go:**
+      - If A, B and reliability pass, go to `e2-capacity-pilot`: Split-CIFAR-10, 5 tasks, Conv6Net, capacity–accuracy curves comparing eAFC, Taylor, magnitude and random, plus a test of sharing old units by eAFC overlap. It is built as the first piece of the W3 harness.
+      - If they fail, the bet is lost honestly: eAFC stays an analysis tool, and W3 uses Taylor plus τ.
+    - `e3-bert-demo` is added later.
+  - **Steps:**
+    1. Sync this plan to `ASF-S/plan.md` and `.github/standards/PLAN.md`.
+    2. Scaffold the repo and add W6 and the registry entry.
+    3. `record.py new e1-validation --workstream W6`; draft study.yaml for approval.
+    4. Implement the package and the tests, on the laptop CPU.
+    5. On the server: clone the public repo, `record.py run`, harvest, write LOG entries.
+  - **Timeline.** e1 runs Dec 9–13. e2 runs Dec 14–27, inside the W3 window.
 - **Pending (user):** choose the AFC framing for W3 and W4: analysis lens only, a preservation objective, or drift as a forgetting measure. S2 weakens the preservation-objective option, because logit matching carries the same information. Then update homepage chapter 3 and write the supervisor memo.
 
 ### Next steps (2026-11-29)
