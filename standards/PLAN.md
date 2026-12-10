@@ -329,6 +329,114 @@ AFC-centred directions that do not depend on PGI:
     4. Implement the package and the tests, on the laptop CPU.
     5. On the server: clone the public repo, `record.py run`, harvest, write LOG entries.
   - **Timeline.** e1 runs Dec 9–13. e2 runs Dec 14–27, inside the W3 window.
+- **RESULT e1-validation (2026-12-08): NO-GO** (run 20261208-2212-server-e1, 9 min).
+  - A (activity flow) and R (reliability ≥ 0.97) pass. But an untrained network scores even higher on both, so they reflect the inputs, not learning.
+  - B fails. The chosen edge (partial correlation) agrees with the conv1 pair-lesion interactions at 0.06 and 0.14 on the confirmation seeds (pass mark 0.3), below plain Pearson (0.18 and 0.16).
+  - Conv1 is highly redundant: with compensation, a single removal costs a median 0.003 nats.
+  - Consequence agreed in advance: eAFC becomes an analysis tool. W3 uses Taylor importance with adaptive capacity τ, and e2 does not start. Owner confirmation pending.
+- **RESULT e1b-deeper-network (2026-12-10): NO-GO** (run 20261209-1549-server-e1b, about 22.5 h). The lesion test was repeated on Conv6Net's conv3–conv5. The chosen edge (partial correlation) agrees with the pair-lesion interactions at 0.03–0.12 on the confirmation seeds (pass mark 0.3); 0 of 6 cells pass. Reliability passes (0.90–0.97). Once the next layer is refit, a single removal costs a median 0.001 nats, so the deeper layers are as redundant as conv1. Connectivity is closed as a selection signal and stays an analysis tool.
+- **W3 continual-learning harness: research and discussion draft (2026-12-09, not approved)**
+  - *Field context (surveys):*
+    - Research has moved from task-incremental (TIL) toward class-incremental learning and pretrained models (Zhou et al., IJCAI 2024; Wang et al., TPAMI 2024).
+    - TIL parameter isolation is the established home of PackNet, Piggyback, SupSup and WSN. With hard isolation it has zero forgetting by construction, so accuracy differences between methods are small.
+    - Evaluation critiques to respect:
+      - tune hyperparameters on validation only; tuning on the test protocol inflates results (Cha & Cho, "Hyperparameters in CL: a reality check")
+      - report resource use (LibContinual, 2025)
+      - state task assumptions explicitly ("Implicit Assumptions About Tasks in CL", NeurIPS 2026)
+    - Consequence: our claim must be about **capacity, long sequences, forward transfer and retraining cost**, not headline accuracy.
+  - *What the proposal specifies (main.tex §3):*
+    - Approach 1 = per-WEIGHT top-p% masks by PGI, with hard freezing (∇ ← 0) and W ⊙ M at inference.
+    - Workflow: train on free weights, score, mask, freeze, short head fine-tune, re-initialise the freed weights, next task.
+    - Benchmarks: Split-MNIST, Split-CIFAR-10 (5×2), Split-CIFAR-100 (10×10); Conv2Net then Conv6Net.
+    - Baselines: fine-tuning, joint training, EWC, PackNet, Piggyback (plus WSN in the objectives).
+    - Metrics: ACC, BWT, FWT, C_t, O_retrain.
+    - Ablations: score, ratio, one-shot vs iterative, retraining, task order, adaptive vs constant sparsity.
+  - *Draft design (recommendations; open points marked ?):*
+    - **Granularity:** weight-level masks, as in the proposal, PackNet and WSN. Filter-level masks are a later ablation for edge compute.
+    - **Scores, as a pluggable factorial:** magnitude (PackNet), Taylor (|w·∂L/∂w|, accumulated over validation batches), gradient-SVD PGI (the proposal's §3.2, never tested; fulfils Approach 1 literally) and random.
+    - **Capacity rule (C2), ? to choose:**
+      - (a) importance mass: keep the smallest set of free weights holding τ of the task's total score mass. Score-agnostic, and it is the "cumulative energy" idea.
+      - (b) accuracy tolerance: the smallest kept fraction whose validation accuracy, after a short retrain, is within δ of the dense task model (binary search).
+      - The proposal's spectral k_l is not a mask rule by itself.
+    - **Retraining after masking:** measured as O_retrain, with three levels: none, head only, a short retrain of the kept weights (PackNet style).
+    - **Protection:** hard freeze in W3. The harness supports per-weight learning-rate scaling from day one, so W4's metaplastic consolidation is a drop-in.
+    - **Model:** Conv6Net with multi-head outputs (one head per task), trained from scratch per sequence. Conv2Net is used for fast pilots.
+    - **Benchmarks:**
+      - Split-MNIST for a sanity check; Split-CIFAR-10 (5×2)
+      - Split-CIFAR-100 (10×10) as the main benchmark
+      - ? 20-task Split-CIFAR-100 to stress capacity, where fixed ratios saturate
+      - A validation split per task (clean protocol), and the test set read once.
+    - **Baselines:**
+      - fine-tuning (lower bound); separate network per task (upper bound for TIL)
+      - PackNet (re-implemented in the harness, magnitude score)
+      - WSN (port of the official code); EWC
+      - ? SupSup or GPM if time allows
+    - **Metrics:** ACC, BWT (checked to be exactly 0 for hard freezing), FWT, C_t, tasks until saturation, O_retrain (epochs and FLOPs). 5 seeds, mean ± 95% CI, paired comparisons against PackNet.
+    - **Connectivity (analysis only):** measure eAFC task overlap and test whether it predicts interference and forward transfer. Exploratory; uses the eafc package.
+  - *Repo:* ASF-S_Hard_Freezing (W3).
+    - First study `h1-harness`: harness plus PackNet reproduction. Pre-registered sanity criteria:
+      - BWT = 0 exactly
+      - PackNet beats fine-tuning by a wide margin
+      - PackNet is within a few points of separate networks
+      - ? match a published PackNet number in the same setting
+    - Then `h2-scores-capacity`: the score × capacity-rule factorial.
+- **Pivot discussion (2026-12-09).** The user feels the project is pivoting and asks for a cutting-edge element on this path.
+  - *What changes and what stays:*
+    - The **problem** stays: forget-free, efficient continual learning with capacity sized per task and brain-inspired consolidation.
+    - The **mechanism** changes: AFC and PGI are no longer the selector, pending e1b.
+    - That is a re-anchoring rather than a new project, and the supervisors must hear it from us (the memo).
+  - *Cutting-edge candidates that fit the proposal's own Approach 2:*
+    - **A. Plasticity-aware isolation over long sequences.**
+      - Deep networks lose plasticity in long task streams: dead units, very large weights, less diverse units (Dohare et al., Nature 2024). The fix, continual backprop, re-initialises low-utility units.
+      - Parameter isolation makes this worse: each task freezes more weights, and the free ones age.
+      - The proposal already re-initialises freed weights (Phase 2, step 6). The upgrade: utility-based re-initialisation, adaptive capacity, and 20–50-task sequences, where saturation and plasticity loss both appear.
+      - The brain link is synaptic turnover and neurogenesis.
+    - **B. Uncertainty-based metaplasticity (MESU, Bonnet et al., Nature Communications 2025).**
+      - Each weight's posterior uncertainty scales its update: confident weights are consolidated, uncertain ones stay plastic.
+      - This replaces hard masks with soft, learned importance, gives non-zero backward transfer, and needs no task boundaries.
+      - It is a direct, current upgrade of the proposal's f_meta (Approach 2).
+    - **C. Selective sharing for forward transfer.** Rigid isolation limits forward transfer (DRS 2026; soft-masking SPG). Decide which frozen weights a new task may reuse by task similarity. Connectivity or CKA could enter here as the similarity measure.
+  - *Recommendation:*
+    - W3 = hard isolation with Taylor and adaptive capacity. This is a solid baseline built quickly, on PackNet's protocol.
+    - W4 = A + B: uncertainty-driven metaplastic consolidation with utility-based re-initialisation, tested on long sequences against PackNet, WSN, EWC and MESU-style consolidation.
+    - C is optional, as an analysis.
+- **User decisions (2026-12-09):**
+  - No supervisor memo or discussion yet: "we do, we get results, then we talk with evidence".
+  - The user raised class-incremental learning (CIL).
+- **CIL discussion (2026-12-09):**
+  - *Why CIL:* that is where the field is (surveys above). In CIL there is no task identity at test time, so parameter isolation must *infer* which subnetwork to use.
+  - *Options:*
+    1. **Bridge from TIL to CIL by task inference (recommended).**
+       - Keep the isolation and consolidation framework, and infer the task at test time from each subnetwork's confidence: lowest entropy, as in SupSup and in Exemplar-Free Continual Transformer with Convolutions (arXiv 2308.11357), or from posterior uncertainty.
+       - MESU-style uncertainty (B) already detects out-of-distribution inputs. The same signal could both decide what to protect and say which task an input belongs to.
+       - Report TIL accuracy (as the proposal does) and CIL accuracy.
+       - Baselines: SupSup-style task inference, HAT, LIFES (2025), and exemplar-free CIL methods (FeTrIL, EFC) if time allows.
+       - Caveat: replay-free CIL from scratch gives low absolute accuracy for every method, so comparisons must be relative.
+    2. **CIL with pretrained models** (ViT with prompts or adapters: L2P, CODA-Prompt, RanPAC, 2025 adapter methods).
+       - This is the frontier, but it is a full pivot: no pruning, weak link to the proposal, and only an RTX 2080 to run it on.
+       - Not recommended for this timeline.
+    3. **Exemplar-free CIL from scratch with prototypes** (FeTrIL, EFC). A specialist area where isolation is not central; not recommended.
+- **Object-centric learning (OCL), raised 2026-12-09:** a supervisor is interested in OCL.
+  - *Current work (searched):*
+    - Continual object-centric learning: slots stay separated across tasks, which limits forgetting, but the decoder is a bottleneck ("Factor-Wise Homogeneity", ICML 2026).
+    - CompSLOT (ICLR 2026 oral): slots from a pretrained ViT as a plug-in concept module that boosts continual learners.
+    - Compositional few-shot continual learning with preserved slots (NeurIPS 2026).
+    - SAMP (CoLLAs 2024).
+    - Critique: "Lost in the Slots" (NeurIPS 2026) finds that slots bind worse than dense features from foundation models.
+  - *How it could connect to our path:* make object or concept slots the **unit of isolation and consolidation**.
+    - Tasks reuse slots for concepts they share, which gives forward transfer.
+    - Novel concepts claim new capacity, so capacity grows with novelty (C2).
+    - Slot-level uncertainty could infer the task (CIL).
+    - The brain link is the binding problem and object files.
+  - *Feasibility:* slot models need multi-object images and usually a pretrained encoder (DINO ViT-S). CIFAR is single-object and low resolution, so it does not suit them. Synthetic datasets (CLEVR, Multi-dSprites, CLEVRTex) or DINO features work on an RTX 2080.
+  - *Risk:* it is a third subfield, with about 13 weeks to final runs (Feb 10 – Mar 15). Scope creep could leave nothing finished.
+  - *Options:*
+    - (i) OCL as future work only.
+    - (ii) One exploratory study late in the timeline: slot-level isolation and metaplasticity on a frozen DINO encoder, on a continual multi-object benchmark.
+    - (iii) A full pivot to continual object-centric learning.
+  - *Recommendation:* (i) or (ii). Do not let it displace W3 and W4.
+- **2026-12-09:** a new research direction is being explored privately. It will be published here once it has results.
+
 - **Pending (user):** choose the AFC framing for W3 and W4: analysis lens only, a preservation objective, or drift as a forgetting measure. S2 weakens the preservation-objective option, because logit matching carries the same information. Then update homepage chapter 3 and write the supervisor memo.
 
 ### Next steps (2026-11-29)
