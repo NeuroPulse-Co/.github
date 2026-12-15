@@ -32,7 +32,7 @@ W3 to W5 follow the original proposal. W6 to W8 are an exploration track that te
 | **W4** Metaplastic consolidation | Can slowing learning on important weights replace freezing them? | Proposal track. |
 | **W5** Benchmarking and thesis | How does our framework compare with PackNet, WSN and EWC? | Planned for February to March 2027. |
 | **W6** Effective AFC | Can a brain-grade connectivity measure guide what to keep? | Closed, negative. Reliable and descriptive, but it fails lesion tests. |
-| **W7** Excitability and use | Can a per-unit use or excitability state protect what a network needs? | Closed. A use trace protects old tasks in small networks, but it is weak in a pretrained language model. In that model, forgetting turned out to be mostly a shallow readout loss. |
+| **W7** Excitability and use | Can a per-unit use or excitability state protect what a network needs? | Reopened for x5. A use trace protects old tasks in small networks, but it is weak in a pretrained language model, where forgetting turned out to be mostly a shallow readout loss. x5 (planned) tests whether it carries over to convolutional networks. |
 | **W8** Learning in the wild | Can a device keep learning on its own, and know when it is getting worse? | **Current main path.** First study being designed. |
 
 ## Repositories
@@ -40,7 +40,7 @@ W3 to W5 follow the original proposal. W6 to W8 are an exploration track that te
 | Repository | What is in it |
 |---|---|
 | [Edge-CL](https://github.com/NeuroPulse-Co/Edge-CL) | **Current work:** learning in the wild (W8) |
-| [Excitability-CL](https://github.com/NeuroPulse-Co/Excitability-CL) | Use traces, excitability, and where forgetting lives in a language model (W7; studies x1 to x4) |
+| [Excitability-CL](https://github.com/NeuroPulse-Co/Excitability-CL) | Use traces, excitability, and where forgetting lives in a language model (W7; studies x1 to x4, x5 planned) |
 | [eAFC](https://github.com/NeuroPulse-Co/eAFC) | Effective AFC and its lesion tests (W6; studies e1, e1b) |
 | [AFC-Prune](https://github.com/NeuroPulse-Co/AFC-Prune) | The AFC pruning protocol and the go/no-go tests (W2; studies s0, s1, r0, s2) |
 | [ASF-S](https://github.com/NeuroPulse-Co/ASF-S) | Reproducing ASF-S on MNIST, CIFAR-10, CIFAR-100 and BERT (W1) |
