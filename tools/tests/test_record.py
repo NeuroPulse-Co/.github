@@ -330,3 +330,130 @@ def test_chart_can_combine_several_csvs(repo):
     fm, _ = record.split_frontmatter((repo / "showcase/studies/ev.md").read_text())
     assert len(fm["evidence"][1]["rows"]) == 4
     assert fm["evidence"][1]["source_url"].endswith("/tree/main/studies/ev/results")
+
+
+# ------------------------------------------------- design gates and recomputed numbers (RECORDS.md §3a, §3b)
+
+GOOD_DESIGN = {
+    "bound": "Accuracy on 500 images has a binomial standard error of about 2.2 points.",
+    "power": "Ten seeds detect a 3-point difference at 80% power, from the pilot's spread.",
+    "inference": "A positive result shows the effect; a negative one shows only that this test missed it.",
+    "controls": [{"name": "sham", "expect": "reads 0", "limit": "|x| <= 0.15"}],
+    "seeds": {"calibration": [1, 2], "confirmation": [10, 11, 12]},
+    "stage0": {"status": "passed", "checks": ["the metric moves under the positive control"],
+               "runs": ["20261219-0900-testhost-pilot"]},
+}
+
+
+@pytest.fixture
+def gated(repo, monkeypatch):
+    monkeypatch.setattr(record, "DESIGN_DATE", dt.date(2026, 1, 1))
+    rec(repo, "new", "demo", "--workstream", "W1", "--owner", "Dewmina Wijekoon")
+    (repo / "code.py").write_text("print('hi')\n")
+    rdir = repo / "studies/demo/runs/20261219-0900-testhost-pilot"
+    rdir.mkdir(parents=True)
+    (rdir / "run.yaml").write_text(yaml.safe_dump({
+        "id": rdir.name, "study": "demo", "author": "Dewmina Wijekoon", "host": "testhost",
+        "started": "2026-12-19T09:00:00", "finished": "2026-12-19T09:30:00", "exit_code": 0,
+        "commit": "abc1234", "dirty": False, "command": "python code.py", "seed": 1,
+        "backfilled": False, "outputs_dir": "outputs/demo"}, sort_keys=False))
+    return repo
+
+
+def design(**over):
+    d = yaml.safe_load(yaml.safe_dump(GOOD_DESIGN))
+    for k, v in over.items():
+        if k.startswith("stage0_"):
+            d["stage0"][k[7:]] = v
+        else:
+            d[k] = v
+    return d
+
+
+def test_new_study_with_code_warns_on_design_while_planned(gated, capsys):
+    fill_study(gated, "demo", status="planned", code=["code.py"])
+    assert rec(gated, "check") == 0                     # the template's design TODOs only warn while planned
+    assert "design." in capsys.readouterr().out
+    assert rec(gated, "check", "--strict") == 1
+
+
+def test_good_design_passes(gated):
+    fill_study(gated, "demo", code=["code.py"], design=design())
+    assert rec(gated, "check") == 0
+
+
+def test_studies_before_the_design_date_are_exempt(repo):
+    rec(repo, "new", "demo", "--workstream", "W1", "--owner", "Dewmina Wijekoon")
+    (repo / "code.py").write_text("")
+    fill_study(repo, "demo", code=["code.py"], started="2026-11-30")
+    s = yaml.safe_load((repo / "studies/demo/study.yaml").read_text())
+    s.pop("design", None)
+    (repo / "studies/demo/study.yaml").write_text(yaml.safe_dump(s, sort_keys=False))
+    assert rec(repo, "check") == 0
+
+
+@pytest.mark.parametrize("over,expect", [
+    ({"stage0_status": "planned"}, "no full run before stage 0"),
+    ({"stage0_runs": []}, "must name its run ids"),
+    ({"stage0_runs": ["20261219-0900-testhost-missing"]}, "not found in runs/"),
+    ({"stage0_status": "waived"}, "must say why"),
+    ({"seeds": {"calibration": [1, 2], "confirmation": [2, 3]}}, "must be disjoint"),
+    ({"controls": []}, "known-answer control"),
+    ({"bound": ""}, "design.bound"),
+])
+def test_design_gate_errors(gated, capsys, over, expect):
+    fill_study(gated, "demo", code=["code.py"], design=design(**over))
+    assert rec(gated, "check") == 1
+    assert expect in capsys.readouterr().out
+
+
+def test_missing_design_is_an_error_once_running(gated, capsys):
+    s = fill_study(gated, "demo", code=["code.py"])
+    s.pop("design")
+    (gated / "studies/demo/study.yaml").write_text(yaml.safe_dump(s, sort_keys=False))
+    assert rec(gated, "check") == 1
+    assert "design: missing" in capsys.readouterr().out
+
+
+def _close_with(repo, krs):
+    fill_study(repo, "demo", code=["code.py"], design=design(), status="closed-negative",
+               closed=TODAY, verdict="It did not hold.", key_results=krs)
+    (repo / "studies/demo/FINDINGS.md").write_text("It did not hold.\n")
+
+
+def test_key_results_are_recomputed_from_json_and_csv(gated, capsys):
+    rdir = gated / "studies/demo/runs/20261219-0900-testhost-pilot"
+    (rdir / "checks.json").write_text('{"A1": {"rho": [0.0128, 0.5]}}')
+    (rdir / "rows.csv").write_text("arm,seed,acc\nrandom,1,20.0\nrandom,2,22.0\nuse,1,30.0\n")
+    base = {"unit": "x", "split": "val", "n_seeds": 2}
+    _close_with(gated, [
+        {**base, "label": "rho", "value": 0.013,
+         "source": {"file": "runs/20261219-0900-testhost-pilot/checks.json", "key": "A1.rho.0"}},
+        {**base, "label": "random", "value": 21.0,
+         "source": {"file": "runs/20261219-0900-testhost-pilot/rows.csv", "column": "acc",
+                    "filter": {"arm": "random"}, "agg": "mean"}},
+    ])
+    assert rec(gated, "check") == 0
+    _close_with(gated, [{**base, "label": "rho", "value": 0.02,
+                         "source": {"file": "runs/20261219-0900-testhost-pilot/checks.json",
+                                    "key": "A1.rho.0"}}])
+    assert rec(gated, "check") == 1
+    assert "does not match the stored data" in capsys.readouterr().out
+
+
+def test_closed_gated_study_needs_sources(gated, capsys):
+    _close_with(gated, [{"label": "rho", "value": 0.013, "unit": "x", "split": "val", "n_seeds": 5}])
+    assert rec(gated, "check") == 1
+    assert "source: missing" in capsys.readouterr().out
+
+
+def test_bad_source_paths_and_keys(gated, capsys):
+    rdir = gated / "studies/demo/runs/20261219-0900-testhost-pilot"
+    (rdir / "checks.json").write_text('{"a": 1}')
+    base = {"label": "a", "value": 1, "unit": "x", "split": "val", "n_seeds": 1}
+    _close_with(gated, [{**base, "source": {"file": "runs/20261219-0900-testhost-pilot/checks.json",
+                                            "key": "b"}},
+                        {**base, "source": {"file": "nope.json", "key": "a"}}])
+    assert rec(gated, "check") == 1
+    out = capsys.readouterr().out
+    assert "could not recompute" in out and "does not exist" in out

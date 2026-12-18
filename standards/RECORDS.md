@@ -121,6 +121,81 @@ Then fill in the fields marked TODO **before the first run**. A filled example i
 Each one may also have `std` or `ci95`, and `compare: {label, value}`, for example the paper's
 number.
 
+### 3a. Design gates (studies with code started on or after 2026-12-18)
+
+**Why we added these.** Studies x5 and earlier taught us four lessons:
+- A full run can be wasted on a metric that cannot move. In x5, lesion damage saturated at 30–50% of channels
+  frozen.
+- A study can be too weak to detect its own effect. x5's A2 was underpowered.
+- A failed test can be misread as evidence of absence.
+- A written claim can drift from the data.
+
+An independent preregistered project
+([how-networks-forget](https://github.com/meta-lucky-builds/how-networks-forget)) guards against each of these with
+the practices below, and we adopt them. A study with code (`code` not empty) started on or after **2026-12-18**
+needs a `design` block **before its first run**:
+
+```yaml
+design:
+  bound: >-          # what is arithmetically reachable, worked out on paper before any threshold is set:
+    ...              # ranges and ceilings of each metric, the noise floor (e.g. binomial SE of each accuracy)
+  power: >-          # seeds and evaluation size, and the smallest effect they can detect; from the pilot's
+    ...              # spread where possible. Prefer a cheaper setup with more seeds to a heavy one with few
+  inference: >-      # what a positive result licenses and what a negative one does NOT
+    ...              # ("a key that works proves storage; a key that fails proves only that this key failed")
+  controls:          # known-answer controls; each is also a gate on the confirmation run
+    - {name: sham, expect: "two untrained conditions compared with each other read 0", limit: "|S| <= 0.15"}
+    - {name: planted effect, expect: "a built-in effect reads about 1", limit: "S >= 0.8"}
+    - {name: planted null, expect: "re-initialised weights read 0", limit: "|S| <= 0.15"}
+  seeds:             # constants are chosen on calibration seeds only, by a rule fixed in advance that never
+    calibration: [700, 701, 702]     # computes the outcome metric; confirmation seeds are disjoint and run once
+    confirmation: [800, 801, 802, 803, 804]
+  stage0:            # a pilot on its own seeds, before any full run
+    status: planned  # planned | passed | failed | waived (failed and waived need `reason`)
+    checks:          # preset checks the pilot must pass
+      - "the primary metric moves under the positive control"
+      - "every control reads as expected"
+      - "the metric's observed range leaves room for the success criterion"
+    runs: []         # the pilot's run ids, once passed
+```
+
+**`check` enforces these rules:**
+- `design` must exist.
+- `bound`, `power` and `inference` must be filled.
+- There must be at least one control, each with a `name`, `expect` and `limit`.
+- Calibration and confirmation seeds must be disjoint.
+- **A study cannot be `running` or closed until `stage0.status` is `passed` (naming runs that exist) or `waived`
+  (with a reason).**
+- While a study is `planned`, gaps in `design` are warnings; after that, they are errors.
+- Older studies are exempt.
+
+### 3b. Every reported number is recomputed from stored data
+
+A `key_results` entry may carry a `source` that points to the stored file it was computed from. `check` recomputes
+the number and fails if it does not match the value as written (to the decimals written, or to an explicit
+`tolerance`):
+
+```yaml
+key_results:
+  - label: "Link between lesion damage and protection (Spearman rho, mean over seeds)"
+    value: 0.013
+    unit: "rho"
+    split: val
+    n_seeds: 5
+    source: {file: runs/<run-id>/results/stageA_checks.json, key: A1.rho_mean}   # dotted path; list indices allowed
+  - label: "Forgetting, random channels frozen, 10% budget"
+    value: 1.19
+    unit: "accuracy points"
+    split: val
+    n_seeds: 5
+    source: {file: runs/<run-id>/results/protection.csv, column: forgetting,
+             filter: {measure: random, budget: 0.1}, agg: mean}   # agg: mean | median | sum | min | max | count
+```
+
+**For studies under §3a, every `key_results` entry needs a `source` once the study is closed.** For older studies
+it is optional, but recommended. `FINDINGS.md` should quote numbers that appear in `key_results`, so that the page
+cannot drift from the data.
+
 ### Evidence
 
 A study page leads with pictures. **`evidence`** lists them in reading order. Every item needs
@@ -340,6 +415,15 @@ selves:
 5. **Negative results are recorded and published** with the same care as positive ones.
 6. **Uncommitted code is flagged.** A run with `dirty: true` is valid but shows a warning.
    Commit before long runs.
+7. **No full run before stage 0 passes** (§3a). The pilot shows that the metric can move and that the controls
+   read as expected.
+8. **Constants are chosen blind.** Calibration seeds pick the settings by a rule written in advance, without
+   computing the outcome. Confirmation seeds are disjoint and run once.
+9. **A failed test is not evidence of absence.** The `inference` field says what a negative result does not show,
+   and verdicts and findings follow it.
+10. **We never trim the decisive check** to save compute. If it is unaffordable, shrink the setup (a smaller model,
+    fewer conditions), not the check.
+11. **Numbers are tied to data** (§3b). Headline numbers carry a `source` that `check` recomputes.
 
 ---
 

@@ -20,6 +20,24 @@ success_criterion: >-
   best simple score, or above it, at every budget.
 criterion: pre_registered             # post_hoc if this criterion was written after results existed
 code: [afcprune/afcprune, afcprune/experiments/run_s1.sh]
+# Design gates (RECORDS.md §3a): required for studies with code started on or after 2026-12-18
+design:
+  bound: >-
+    Validation accuracy on 1,000 images per seed has a binomial standard error of about 1.4 points; a 3-point
+    difference is the smallest worth testing. Head-only recovery cannot exceed the dense model's accuracy.
+  power: >-
+    The pilot's seed-to-seed spread (about 1 point) gives 80% power to detect 2 points with 5 confirmation seeds.
+  inference: >-
+    If PGI loses, PGI as defined here is no better than simple scores under this protocol; it does not show that
+    functional connectivity carries no signal.
+  controls:
+    - {name: random filters, expect: "below every informed score", limit: "at least 2 points below magnitude"}
+    - {name: keep all, expect: "identical to the dense model", limit: "difference exactly 0"}
+  seeds: {calibration: [1, 2], confirmation: [42, 43, 44, 45, 46]}
+  stage0:
+    status: passed
+    checks: ["head-only recovery changes accuracy at 50% pruning", "keep-all equals dense"]
+    runs: [20261124-1340-server-pilot]
 # Optional
 paper_targets: {conv2net_75p8_dacc: -3.78}
 links: []                             # issues, papers, related studies
@@ -35,6 +53,7 @@ links: []                             # issues, papers, related studies
 #     n_seeds: 3
 #     std: 1.0                        # optional; or ci95: [low, high]
 #     compare: {label: "paper (Table 5)", value: -3.78}
+#     source: {file: runs/<run-id>/results.csv, column: d_acc, filter: {selector: pgi}, agg: mean}  # §3b
 # Optional: what the study page shows, in reading order (RECORDS.md, Evidence; DIAGRAMS.md)
 # evidence:
 #   - type: diagram
